@@ -265,23 +265,36 @@ export default function ResumenPage() {
           if (!m.tipo || m.tipo === 'ingreso' || m.tipo === 'deposito-inversiones') {
              if (m.servicios) {
                 Object.entries(m.servicios).forEach(([k, s]) => {
-                   const monto = s.monto || 0;
-                   if (monto !== 0) {
-                      const cat = Object.values(SERVICIOS_CATALOGO).find(c => c.key === k);
-                      const label = cat ? cat.label : k;
-                      tempSums[label] = (tempSums[label] || 0) + monto;
+                   if (k === 'otros' && s && typeof s === 'object') {
+                      Object.entries(s).forEach(([subKey, subVal]) => {
+                         const total = (subVal?.monto || 0) + (subVal?.tarjeta || 0);
+                         if (total !== 0) {
+                            const cat = Object.values(SERVICIOS_CATALOGO).find(c => c.key === subKey || c.label === subKey);
+                            const label = cat ? cat.label : subKey;
+                            tempSums[label] = (tempSums[label] || 0) + total;
+                         }
+                      })
+                   } else if (s && typeof s === 'object') {
+                      const total = (s.monto || 0) + (s.tarjeta || 0);
+                      if (total !== 0) {
+                         const cat = Object.values(SERVICIOS_CATALOGO).find(c => c.key === k || c.label === k);
+                         const label = cat ? cat.label : k;
+                         tempSums[label] = (tempSums[label] || 0) + total;
+                      }
                    }
                 })
              }
              if (m.otrosServicios || m.otros_servicios) {
                 const arr = m.otrosServicios || m.otros_servicios;
-                arr.forEach(s => {
-                   const monto = s.monto || 0;
-                   if (monto !== 0) {
-                      const label = s.nombre || 'Otros Servicios';
-                      tempSums[label] = (tempSums[label] || 0) + monto;
-                   }
-                })
+                if (Array.isArray(arr)) {
+                   arr.forEach(s => {
+                      const total = (s?.monto || 0) + (s?.tarjeta || 0);
+                      if (total !== 0) {
+                         const label = s.nombre || 'Otros Servicios';
+                         tempSums[label] = (tempSums[label] || 0) + total;
+                      }
+                   })
+                }
              }
           }
        })
@@ -547,7 +560,7 @@ export default function ResumenPage() {
           </button>
 
           <button 
-            onClick={() => exportResumenPDF(tableData, metrics, { start: startDate, end: endDate }, summaryData, saldoAnterior, requestedDeposits, filteredEgresosList, efectivoReal, filteredCreditMovements)}
+            onClick={() => exportResumenPDF(tableData, metrics, { start: startDate, end: endDate }, summaryData, saldoAnterior, requestedDeposits, filteredEgresosList, efectivoReal, filteredCreditMovements, customMontoSistema, { start: depositosDesde || startDate, end: depositosHasta || endDate })}
             className="px-4 py-2 bg-red-700 text-white rounded-md hover:bg-red-800 flex items-center gap-2 transform active:scale-95 transition-all shadow-sm"
           >
             📄 PDF
