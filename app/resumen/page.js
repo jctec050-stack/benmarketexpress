@@ -17,14 +17,21 @@ export default function ResumenPage() {
   const { user, profile, loading: authLoading } = useAuth()
   const router = useRouter()
 
+  const getTodayLocal = () => {
+    const now = new Date()
+    const y = now.getFullYear()
+    const m = String(now.getMonth() + 1).padStart(2, '0')
+    const d = String(now.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+
   const { success, error: notifyError } = useNotifications()
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10))
-  const [endDate, setEndDate] = useState(new Date().toISOString().slice(0, 10))
+  const [selectedDate, setSelectedDate] = useState(getTodayLocal)
   const [selectedCaja, setSelectedCaja] = useState('Todas las cajas')
 
   // Local state for A Depositar block
-  const [depositosDesde, setDepositosDesde] = useState('')
-  const [depositosHasta, setDepositosHasta] = useState('')
+  const [depositosDesde, setDepositosDesde] = useState(getTodayLocal)
+  const [depositosHasta, setDepositosHasta] = useState(getTodayLocal)
   const [customMontoSistema, setCustomMontoSistema] = useState(null)
 
   // Data
@@ -96,18 +103,18 @@ export default function ResumenPage() {
     if (user) {
       fetchData()
     }
-  }, [user, startDate, endDate, selectedCaja])
+  }, [user, selectedDate, selectedCaja])
 
   const fetchData = async () => {
     setLoading(true)
     try {
-      // 1. Fetch all raw data for the range
+      // 1. Fetch all raw data for the selected date
       const [resMovsTemp, resEgresos, resArqueos, resMovs, resRecaudacion] = await Promise.all([
-        db.getDataRange('movimientos_temporales', startDate, endDate, selectedCaja),
-        db.getDataRange('egresos_caja', startDate, endDate, selectedCaja),
-        db.getDataRange('arqueos', startDate, endDate, selectedCaja),
-        db.getDataRange('movimientos', startDate, endDate, selectedCaja),
-        db.obtenerRecaudacion(startDate) // Note: Recaudacion table is usually by single date or need range support?
+        db.getDataRange('movimientos_temporales', selectedDate, selectedDate, selectedCaja),
+        db.getDataRange('egresos_caja', selectedDate, selectedDate, selectedCaja),
+        db.getDataRange('arqueos', selectedDate, selectedDate, selectedCaja),
+        db.getDataRange('movimientos', selectedDate, selectedDate, selectedCaja),
+        db.obtenerRecaudacion(selectedDate) // Note: Recaudacion table is usually by single date or need range support?
         // Legacy 'obtenerRecaudacion' fetches by date. If range > 1 day, this might need loop or range support.
         // For now let's assume it fetches enough. 
         // Wait, 'obtenerRecaudacion' in db.js only filters by 'eq date'.
@@ -176,9 +183,6 @@ export default function ResumenPage() {
 
       // 2. Process Data
       const processed = processResumenData(combinedMovs, arqueosData, egresosData, recaudacionData, selectedCaja)
-      
-      if (!depositosDesde) setDepositosDesde(startDate)
-      if (!depositosHasta) setDepositosHasta(endDate)
 
       setMetrics(processed.metrics)
       setTableData(processed.tableData)
@@ -190,7 +194,7 @@ export default function ResumenPage() {
       setInversionesList(inversiones);
 
       // 3. Fetch Saldo Anterior
-      const prevDate = new Date(startDate)
+      const prevDate = new Date(selectedDate)
       prevDate.setDate(prevDate.getDate() - 1)
       const prevDateStr = prevDate.toISOString().slice(0, 10)
       
@@ -198,8 +202,8 @@ export default function ResumenPage() {
       const resSaldo = await db.getTotalGeneral(prevDateStr, cajaSearch)
       setSaldoAnterior(resSaldo?.data?.total || 0)
 
-      // 4. Fetch Depositos (using the generic start date to maintain compatibility)
-      const resDepositos = await db.getDepositosServicios(startDate, cajaSearch)
+      // 4. Fetch Depositos (using depositosHasta or selectedDate)
+      const resDepositos = await db.getDepositosServicios(depositosHasta || selectedDate, cajaSearch)
       setRequestedDeposits(resDepositos?.data?.[0]?.servicios || {})
 
       // 5. Fetch Global Cotizaciones first
@@ -215,7 +219,7 @@ export default function ResumenPage() {
       }
 
       // 6. Fetch Total General of Current Day (to reload physical cash if already saved)
-      const resCurrentTotal = await db.getTotalGeneral(startDate, cajaSearch)
+      const resCurrentTotal = await db.getTotalGeneral(selectedDate, cajaSearch)
       if (resCurrentTotal?.success && resCurrentTotal.data) {
         setEfectivoReal(resCurrentTotal.data.efectivo_real || 0)
         setEfectivoRealDetalle(resCurrentTotal.data.efectivo_real_detalle || {
@@ -308,15 +312,20 @@ export default function ResumenPage() {
     return () => { isMounted = false };
   }, [depositosDesde, depositosHasta, selectedCaja])
 
-  // Effect to refetch saved deposits when `depositosHasta` changes
+  // Effect to refetch saved deposits when `depositosHasta` or `selectedCaja` changes
   useEffect(() => {
      if (!depositosHasta) return;
+     let isMounted = true;
+     setRequestedDeposits({});
      const loadSaved = async () => {
          const cajaSearch = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja;
          const resDepositos = await db.getDepositosServicios(depositosHasta, cajaSearch)
-         setRequestedDeposits(resDepositos?.data?.[0]?.servicios || {})
+         if (isMounted) {
+           setRequestedDeposits(resDepositos?.data?.[0]?.servicios || {})
+         }
      }
      loadSaved();
+     return () => { isMounted = false };
   }, [depositosHasta, selectedCaja])
 
   const recalculateEfectivoReal = (detalle) => {
@@ -335,7 +344,7 @@ export default function ResumenPage() {
   };
 
   const exportGeneralToExcel = () => {
-     exportResumenExcel(summaryData, metrics, tableData, startDate, endDate, selectedCaja)
+     exportResumenExcel(summaryData, metrics, tableData, selectedDate, selectedDate, selectedCaja)
   }
 
   const handleCerrarDia = async () => {
@@ -349,7 +358,7 @@ export default function ResumenPage() {
     const totalGral = totalIngresos - totalEgresos;
 
     const cajaSave = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja
-    const res = await db.saveTotalGeneral(startDate, cajaSave, totalGral, efectivoReal, efectivoRealDetalle)
+    const res = await db.saveTotalGeneral(selectedDate, cajaSave, totalGral, efectivoReal, efectivoRealDetalle)
     
     if (res.success) {
       success('Balance Guardado', 'El balance del día se registró correctamente.')
@@ -359,11 +368,9 @@ export default function ResumenPage() {
   }
 
   const handleSaveRecaudacion = async (cajero, caja, valor) => {
-    // Only save if single date is selected (typical use case) or use startDate
-    // Legacy saves using startDate
     const numericVal = parseCurrency(valor)
     
-    const res = await db.guardarRecaudacion(startDate, cajero, caja, numericVal)
+    const res = await db.guardarRecaudacion(selectedDate, cajero, caja, numericVal)
     
     if (res.success) {
       // Update local state to reflect change immediately
@@ -388,7 +395,7 @@ export default function ResumenPage() {
   const handleSaveDepositos = async () => {
     setIsSavingDeposits(true)
     const cajaSave = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja
-    const res = await db.saveDepositosServicios(depositosHasta || startDate, cajaSave, requestedDeposits)
+    const res = await db.saveDepositosServicios(depositosHasta || selectedDate, cajaSave, requestedDeposits)
     
     if (res.success) {
        success('Depósitos Guardados', 'Los montos de servicios se registraron correctamente.')
@@ -398,6 +405,13 @@ export default function ResumenPage() {
     setIsSavingDeposits(false)
   }
   
+  const handleDateChange = (newDate) => {
+    setSelectedDate(newDate)
+    setDepositosDesde(newDate)
+    setDepositosHasta(newDate)
+    setRequestedDeposits({})
+  }
+
   const handleDepositChange = (serviceKey, value) => {
     const numericVal = value === '' ? '' : parseInt(value.replace(/\D/g, ''), 10)
     setRequestedDeposits(prev => ({
@@ -511,20 +525,11 @@ export default function ResumenPage() {
         {/* --- FILTERS --- */}
         <div className="bg-white p-4 rounded-lg shadow mb-8 flex flex-wrap gap-4 items-end">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Desde</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Fecha</label>
             <input 
               type="date" 
-              value={startDate} 
-              onChange={(e) => setStartDate(e.target.value)}
-              className="px-3 py-2 border border-gray-300 rounded-md"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Hasta</label>
-            <input 
-              type="date" 
-              value={endDate} 
-              onChange={(e) => setEndDate(e.target.value)}
+              value={selectedDate} 
+              onChange={(e) => handleDateChange(e.target.value)}
               className="px-3 py-2 border border-gray-300 rounded-md"
             />
           </div>
@@ -553,14 +558,14 @@ export default function ResumenPage() {
           <div className="flex-grow"></div>
           
           <button 
-            onClick={() => exportResumenExcel(tableData, metrics, { start: startDate, end: endDate }, filteredEgresosList)}
+            onClick={() => exportResumenExcel(tableData, metrics, { start: selectedDate, end: selectedDate }, filteredEgresosList)}
             className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 flex items-center gap-2 transform active:scale-95 transition-all shadow-sm"
           >
             📊 Excel
           </button>
 
           <button 
-            onClick={() => exportResumenPDF(tableData, metrics, { start: startDate, end: endDate }, summaryData, saldoAnterior, requestedDeposits, filteredEgresosList, efectivoReal, filteredCreditMovements, customMontoSistema, { start: depositosDesde || startDate, end: depositosHasta || endDate })}
+            onClick={() => exportResumenPDF(tableData, metrics, { start: selectedDate, end: selectedDate }, summaryData, saldoAnterior, requestedDeposits, filteredEgresosList, efectivoReal, filteredCreditMovements, customMontoSistema, { start: depositosDesde || selectedDate, end: depositosHasta || selectedDate })}
             className="px-4 py-2 bg-red-700 text-white rounded-md hover:bg-red-800 flex items-center gap-2 transform active:scale-95 transition-all shadow-sm"
           >
             📄 PDF
@@ -709,7 +714,7 @@ export default function ResumenPage() {
                     </tr>
                   </>
                 ) : (
-                  <tr><td colSpan="6" className="text-center py-8 text-gray-500">No hay datos para este rango</td></tr>
+                  <tr><td colSpan="6" className="text-center py-8 text-gray-500">No hay datos para esta fecha</td></tr>
                 )}
               </tbody>
             </table>
@@ -1022,7 +1027,7 @@ export default function ResumenPage() {
                     </tr>
                   </>
                 ) : (
-                  <tr><td colSpan="4" className="text-center py-8 text-gray-500 font-medium tracking-wide">No se registraron inversiones en este rango</td></tr>
+                  <tr><td colSpan="4" className="text-center py-8 text-gray-500 font-medium tracking-wide">No se registraron inversiones en esta fecha</td></tr>
                 )}
               </tbody>
             </table>
@@ -1385,7 +1390,6 @@ export default function ResumenPage() {
                           const monto_sistema = customMontoSistema ? (customMontoSistema[label] || 0) : (summaryData?.servicios?.[label] || 0);
                           const solicitado = requestedDeposits[srv.key] || 0;
                           const diferencia = monto_sistema - solicitado;
-                          if (monto_sistema === 0 && !solicitado) return null;
 
                           return (
                             <tr key={i} className="hover:bg-gray-50">
@@ -1420,11 +1424,9 @@ export default function ResumenPage() {
                               const label = srv.label;
                               const monto_sistema = customMontoSistema ? (customMontoSistema[label] || 0) : (summaryData?.servicios?.[label] || 0);
                               const solicitado = requestedDeposits[srv.key] || 0;
-                              if (monto_sistema > 0 || solicitado > 0) {
-                                  sumSistema += monto_sistema;
-                                  sumSolicitado += solicitado;
-                                  sumDiferencia += (monto_sistema - solicitado);
-                              }
+                              sumSistema += monto_sistema;
+                              sumSolicitado += solicitado;
+                              sumDiferencia += (monto_sistema - solicitado);
                            });
                            return (
                               <tr>
@@ -1522,7 +1524,7 @@ export default function ResumenPage() {
           </p>
           {detailModal.data.length > 0 && (
             <button
-              onClick={() => exportDetailPDF(detailModal.title, detailModal.data, detailModal.type, { start: startDate, end: endDate })}
+              onClick={() => exportDetailPDF(detailModal.title, detailModal.data, detailModal.type, { start: selectedDate, end: selectedDate })}
               className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white text-xs font-bold rounded-lg shadow flex items-center gap-1.5 transition-all transform active:scale-95"
             >
               📥 Descargar PDF
