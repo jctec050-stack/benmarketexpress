@@ -55,6 +55,10 @@ export default function ResumenPage() {
     descripcion: '',
     montoMin: ''
   })
+  const [creditoDesde, setCreditoDesde] = useState(getTodayLocal)
+  const [creditoHasta, setCreditoHasta] = useState(getTodayLocal)
+  const [creditoRawMovements, setCreditoRawMovements] = useState([])
+  const [creditoLoading, setCreditoLoading] = useState(false)
 
   // Deposit State
   const [requestedDeposits, setRequestedDeposits] = useState({})
@@ -197,7 +201,7 @@ export default function ResumenPage() {
       const prevDate = new Date(selectedDate)
       prevDate.setDate(prevDate.getDate() - 1)
       const prevDateStr = prevDate.toISOString().slice(0, 10)
-      
+
       const cajaSearch = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja
       const resSaldo = await db.getTotalGeneral(prevDateStr, cajaSearch)
       setSaldoAnterior(resSaldo?.data?.total || 0)
@@ -252,60 +256,60 @@ export default function ResumenPage() {
   // Effect to recalculate local 'Monto Sistema' when specific filter changes
   useEffect(() => {
     if (!depositosDesde || !depositosHasta) return;
-    
+
     let isMounted = true;
     const fetchCustomMontoSistema = async () => {
-       const cajaSearch = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja;
-       
-       const [resMovsTemp, resMovs] = await Promise.all([
-           db.getDataRange('movimientos_temporales', depositosDesde, depositosHasta, cajaSearch),
-           db.getDataRange('movimientos', depositosDesde, depositosHasta, cajaSearch)
-       ])
+      const cajaSearch = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja;
 
-       const combined = [...(resMovsTemp.data || []), ...(resMovs.data || [])];
-       const tempSums = {};
+      const [resMovsTemp, resMovs] = await Promise.all([
+        db.getDataRange('movimientos_temporales', depositosDesde, depositosHasta, cajaSearch),
+        db.getDataRange('movimientos', depositosDesde, depositosHasta, cajaSearch)
+      ])
 
-       combined.forEach(m => {
-          if (!m.tipo || m.tipo === 'ingreso' || m.tipo === 'deposito-inversiones') {
-             if (m.servicios) {
-                Object.entries(m.servicios).forEach(([k, s]) => {
-                   if (k === 'otros' && s && typeof s === 'object') {
-                      Object.entries(s).forEach(([subKey, subVal]) => {
-                         const total = (subVal?.monto || 0) + (subVal?.tarjeta || 0);
-                         if (total !== 0) {
-                            const cat = Object.values(SERVICIOS_CATALOGO).find(c => c.key === subKey || c.label === subKey);
-                            const label = cat ? cat.label : subKey;
-                            tempSums[label] = (tempSums[label] || 0) + total;
-                         }
-                      })
-                   } else if (s && typeof s === 'object') {
-                      const total = (s.monto || 0) + (s.tarjeta || 0);
-                      if (total !== 0) {
-                         const cat = Object.values(SERVICIOS_CATALOGO).find(c => c.key === k || c.label === k);
-                         const label = cat ? cat.label : k;
-                         tempSums[label] = (tempSums[label] || 0) + total;
-                      }
-                   }
+      const combined = [...(resMovsTemp.data || []), ...(resMovs.data || [])];
+      const tempSums = {};
+
+      combined.forEach(m => {
+        if (!m.tipo || m.tipo === 'ingreso' || m.tipo === 'deposito-inversiones') {
+          if (m.servicios) {
+            Object.entries(m.servicios).forEach(([k, s]) => {
+              if (k === 'otros' && s && typeof s === 'object') {
+                Object.entries(s).forEach(([subKey, subVal]) => {
+                  const total = (subVal?.monto || 0) + (subVal?.tarjeta || 0);
+                  if (total !== 0) {
+                    const cat = Object.values(SERVICIOS_CATALOGO).find(c => c.key === subKey || c.label === subKey);
+                    const label = cat ? cat.label : subKey;
+                    tempSums[label] = (tempSums[label] || 0) + total;
+                  }
                 })
-             }
-             if (m.otrosServicios || m.otros_servicios) {
-                const arr = m.otrosServicios || m.otros_servicios;
-                if (Array.isArray(arr)) {
-                   arr.forEach(s => {
-                      const total = (s?.monto || 0) + (s?.tarjeta || 0);
-                      if (total !== 0) {
-                         const label = s.nombre || 'Otros Servicios';
-                         tempSums[label] = (tempSums[label] || 0) + total;
-                      }
-                   })
+              } else if (s && typeof s === 'object') {
+                const total = (s.monto || 0) + (s.tarjeta || 0);
+                if (total !== 0) {
+                  const cat = Object.values(SERVICIOS_CATALOGO).find(c => c.key === k || c.label === k);
+                  const label = cat ? cat.label : k;
+                  tempSums[label] = (tempSums[label] || 0) + total;
                 }
-             }
+              }
+            })
           }
-       })
-       
-       if(isMounted) {
-          setCustomMontoSistema(tempSums);
-       }
+          if (m.otrosServicios || m.otros_servicios) {
+            const arr = m.otrosServicios || m.otros_servicios;
+            if (Array.isArray(arr)) {
+              arr.forEach(s => {
+                const total = (s?.monto || 0) + (s?.tarjeta || 0);
+                if (total !== 0) {
+                  const label = s.nombre || 'Otros Servicios';
+                  tempSums[label] = (tempSums[label] || 0) + total;
+                }
+              })
+            }
+          }
+        }
+      })
+
+      if (isMounted) {
+        setCustomMontoSistema(tempSums);
+      }
     }
 
     fetchCustomMontoSistema();
@@ -314,18 +318,18 @@ export default function ResumenPage() {
 
   // Effect to refetch saved deposits when `depositosHasta` or `selectedCaja` changes
   useEffect(() => {
-     if (!depositosHasta) return;
-     let isMounted = true;
-     setRequestedDeposits({});
-     const loadSaved = async () => {
-         const cajaSearch = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja;
-         const resDepositos = await db.getDepositosServicios(depositosHasta, cajaSearch)
-         if (isMounted) {
-           setRequestedDeposits(resDepositos?.data?.[0]?.servicios || {})
-         }
-     }
-     loadSaved();
-     return () => { isMounted = false };
+    if (!depositosHasta) return;
+    let isMounted = true;
+    setRequestedDeposits({});
+    const loadSaved = async () => {
+      const cajaSearch = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja;
+      const resDepositos = await db.getDepositosServicios(depositosHasta, cajaSearch)
+      if (isMounted) {
+        setRequestedDeposits(resDepositos?.data?.[0]?.servicios || {})
+      }
+    }
+    loadSaved();
+    return () => { isMounted = false };
   }, [depositosHasta, selectedCaja])
 
   const recalculateEfectivoReal = (detalle) => {
@@ -344,22 +348,22 @@ export default function ResumenPage() {
   };
 
   const exportGeneralToExcel = () => {
-     exportResumenExcel(summaryData, metrics, tableData, selectedDate, selectedDate, selectedCaja)
+    exportResumenExcel(summaryData, metrics, tableData, selectedDate, selectedDate, selectedCaja)
   }
 
   const handleCerrarDia = async () => {
-    const totalIngresos = Object.values(summaryData.servicios).reduce((a,b)=>a+b,0) + 
-                         summaryData.ingresosOtros.inversiones + 
-                         summaryData.ingresosOtros.inversionRetiro + 
-                         (summaryData.ingresosOtros.sobrantes || 0) +
-                         metrics.totalIngresoTiendaSistema + 
-                         saldoAnterior;
-    const totalEgresos = Object.values(summaryData.egresos).reduce((a,b)=>a+b,0);
+    const totalIngresos = Object.values(summaryData.servicios).reduce((a, b) => a + b, 0) +
+      summaryData.ingresosOtros.inversiones +
+      summaryData.ingresosOtros.inversionRetiro +
+      (summaryData.ingresosOtros.sobrantes || 0) +
+      metrics.totalIngresoTiendaSistema +
+      saldoAnterior;
+    const totalEgresos = Object.values(summaryData.egresos).reduce((a, b) => a + b, 0);
     const totalGral = totalIngresos - totalEgresos;
 
     const cajaSave = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja
     const res = await db.saveTotalGeneral(selectedDate, cajaSave, totalGral, efectivoReal, efectivoRealDetalle)
-    
+
     if (res.success) {
       success('Balance Guardado', 'El balance del día se registró correctamente.')
     } else {
@@ -369,20 +373,20 @@ export default function ResumenPage() {
 
   const handleSaveRecaudacion = async (cajero, caja, valor) => {
     const numericVal = parseCurrency(valor)
-    
+
     const res = await db.guardarRecaudacion(selectedDate, cajero, caja, numericVal)
-    
+
     if (res.success) {
       // Update local state to reflect change immediately
       setTableData(prev => prev.map(row => {
         if (row.nombreCajero === cajero && row.nombreCaja === caja) {
-           const diff = row.ingresoTiendaCalculado - numericVal
-           return {
-             ...row,
-             recaudadoReal: numericVal,
-             sobrante: diff < 0 ? Math.abs(diff) : 0,
-             faltante: diff > 0 ? diff : 0
-           }
+          const diff = row.ingresoTiendaCalculado - numericVal
+          return {
+            ...row,
+            recaudadoReal: numericVal,
+            sobrante: diff < 0 ? Math.abs(diff) : 0,
+            faltante: diff > 0 ? diff : 0
+          }
         }
         return row
       }))
@@ -396,27 +400,56 @@ export default function ResumenPage() {
     setIsSavingDeposits(true)
     const cajaSave = selectedCaja === 'Todas las cajas' ? 'Todas las Cajas' : selectedCaja
     const res = await db.saveDepositosServicios(depositosHasta || selectedDate, cajaSave, requestedDeposits)
-    
+
     if (res.success) {
-       success('Depósitos Guardados', 'Los montos de servicios se registraron correctamente.')
+      success('Depósitos Guardados', 'Los montos de servicios se registraron correctamente.')
     } else {
-       notifyError('Error al Guardar', res.error)
+      notifyError('Error al Guardar', res.error)
     }
     setIsSavingDeposits(false)
   }
-  
+
+  // Effect to fetch credit movements for the Detalle Ventas a Crédito date range
+  useEffect(() => {
+    if (!user || !creditoDesde || !creditoHasta) return;
+    let isMounted = true;
+    const fetchCreditoMovements = async () => {
+      setCreditoLoading(true);
+      try {
+        const [resMovsTemp, resMovs] = await Promise.all([
+          db.getDataRange('movimientos_temporales', creditoDesde, creditoHasta, selectedCaja),
+          db.getDataRange('movimientos', creditoDesde, creditoHasta, selectedCaja)
+        ]);
+        const combined = [...(resMovsTemp.data || []), ...(resMovs.data || [])]
+          .filter(m => (m.ventasCredito || m.ventas_credito || 0) > 0)
+          .sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+        if (isMounted) {
+          setCreditoRawMovements(combined);
+        }
+      } catch (err) {
+        console.error('Error fetching credit movements:', err);
+      } finally {
+        if (isMounted) setCreditoLoading(false);
+      }
+    };
+    fetchCreditoMovements();
+    return () => { isMounted = false };
+  }, [user, creditoDesde, creditoHasta, selectedCaja])
+
   const handleDateChange = (newDate) => {
     setSelectedDate(newDate)
     setDepositosDesde(newDate)
     setDepositosHasta(newDate)
+    setCreditoDesde(newDate)
+    setCreditoHasta(newDate)
     setRequestedDeposits({})
   }
 
   const handleDepositChange = (serviceKey, value) => {
     const numericVal = value === '' ? '' : parseInt(value.replace(/\D/g, ''), 10)
     setRequestedDeposits(prev => ({
-        ...prev,
-        [serviceKey]: numericVal
+      ...prev,
+      [serviceKey]: numericVal
     }))
   }
 
@@ -457,8 +490,7 @@ export default function ResumenPage() {
 
   const filteredEgresosList = [...filteredProveedoresList, ...filteredRetirosList, ...filteredGastosList]
 
-  const filteredCreditMovements = rawMovements
-    .filter(m => (m.ventasCredito || m.ventas_credito || 0) > 0)
+  const filteredCreditMovements = creditoRawMovements
     .filter(m => {
       const f = creditoFilters
       const cajero = (m.cajero || m.usuario || '').toLowerCase()
@@ -481,8 +513,8 @@ export default function ResumenPage() {
   const handleShowDetail = (type) => {
     let filtered = []
     let title = ""
-    
-    switch(type) {
+
+    switch (type) {
       case 'tarjeta':
         filtered = rawMovements.filter(m => (m.pagosTarjeta || m.pagos_tarjeta || 0) > 0)
         title = "Desglose de Pagos con Tarjeta"
@@ -507,7 +539,7 @@ export default function ResumenPage() {
   }
 
   const getAmountLabel = (m, type) => {
-    switch(type) {
+    switch (type) {
       case 'tarjeta': return m.pagosTarjeta || m.pagos_tarjeta || 0
       case 'pedidosYa': return m.pedidosYa || m.pedidos_ya || 0
       case 'credito': return m.ventasCredito || m.ventas_credito || 0
@@ -526,17 +558,17 @@ export default function ResumenPage() {
         <div className="bg-white p-4 rounded-lg shadow mb-8 flex flex-wrap gap-4 items-end">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Fecha</label>
-            <input 
-              type="date" 
-              value={selectedDate} 
+            <input
+              type="date"
+              value={selectedDate}
               onChange={(e) => handleDateChange(e.target.value)}
               className="px-3 py-2 border border-gray-300 rounded-md"
             />
           </div>
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Caja</label>
-            <select 
-              value={selectedCaja} 
+            <select
+              value={selectedCaja}
               onChange={(e) => setSelectedCaja(e.target.value)}
               disabled={profile?.rol === 'tesoreria'}
               className="px-3 py-2 border border-gray-300 rounded-md disabled:bg-gray-100 disabled:text-gray-500 disabled:cursor-not-allowed"
@@ -548,23 +580,23 @@ export default function ResumenPage() {
               <option value="Tesoreria">Tesoreria</option>
             </select>
           </div>
-          <button 
+          <button
             onClick={fetchData}
             className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700"
           >
             {loading ? 'Cargando...' : 'Actualizar'}
           </button>
-          
+
           <div className="flex-grow"></div>
-          
-          <button 
+
+          <button
             onClick={() => exportResumenExcel(tableData, metrics, { start: selectedDate, end: selectedDate }, filteredEgresosList)}
             className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700 flex items-center gap-2 transform active:scale-95 transition-all shadow-sm"
           >
             📊 Excel
           </button>
 
-          <button 
+          <button
             onClick={() => exportResumenPDF(tableData, metrics, { start: selectedDate, end: selectedDate }, summaryData, saldoAnterior, requestedDeposits, filteredEgresosList, efectivoReal, filteredCreditMovements, customMontoSistema, { start: depositosDesde || selectedDate, end: depositosHasta || selectedDate })}
             className="px-4 py-2 bg-red-700 text-white rounded-md hover:bg-red-800 flex items-center gap-2 transform active:scale-95 transition-all shadow-sm"
           >
@@ -575,62 +607,62 @@ export default function ResumenPage() {
         {/* --- METRICS CARDS --- */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6 mb-8">
           <div className="bg-white p-6 rounded-lg shadow border-l-4 border-blue-600">
-             <div className="flex items-center justify-between">
-               <div>
-                 <p className="text-sm text-gray-500 font-bold uppercase">Total Ventas Tienda</p>
-                 <p className="text-2xl font-bold text-gray-800">{formatCurrency(metrics.totalVentasTienda || 0)}</p>
-                 <p className="text-[10px] text-gray-400 mt-1 italic">(Efectivo IGNIS + Tarjetas + PedidosYa + Crédito + Sobrante)</p>
-               </div>
-               <span className="text-3xl">🏬</span>
-             </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-500 font-bold uppercase">Total Ventas Tienda</p>
+                <p className="text-2xl font-bold text-gray-800">{formatCurrency(metrics.totalVentasTienda || 0)}</p>
+                <p className="text-[10px] text-gray-400 mt-1 italic">(Efectivo IGNIS + Tarjetas + PedidosYa + Crédito + Sobrante)</p>
+              </div>
+              <span className="text-3xl">🏬</span>
+            </div>
           </div>
 
-          <button 
+          <button
             onClick={() => handleShowDetail('tarjeta')}
             className="bg-white p-6 rounded-lg shadow border-l-4 border-purple-500 text-left hover:shadow-lg hover:scale-[1.02] transition-all group relative"
           >
-             <div className="flex items-center justify-between">
-               <div>
-                 <p className="text-sm text-gray-500 font-bold uppercase group-hover:text-purple-600 transition-colors">Total Tarjeta</p>
-                 <p className="text-2xl font-bold text-gray-800">{formatCurrency(metrics.totalTarjeta)}</p>
-               </div>
-               <span className="text-3xl opacity-80 group-hover:opacity-100 transition-opacity">💳</span>
-             </div>
-             <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
-               <Eye size={16} className="text-purple-400" />
-             </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-500 font-bold uppercase group-hover:text-purple-600 transition-colors">Total Tarjeta</p>
+                <p className="text-2xl font-bold text-gray-800">{formatCurrency(metrics.totalTarjeta)}</p>
+              </div>
+              <span className="text-3xl opacity-80 group-hover:opacity-100 transition-opacity">💳</span>
+            </div>
+            <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
+              <Eye size={16} className="text-purple-400" />
+            </div>
           </button>
 
-          <button 
+          <button
             onClick={() => handleShowDetail('pedidosYa')}
             className="bg-white p-6 rounded-lg shadow border-l-4 border-red-500 text-left hover:shadow-lg hover:scale-[1.02] transition-all group relative"
           >
-             <div className="flex items-center justify-between">
-               <div>
-                 <p className="text-sm text-gray-500 font-bold uppercase group-hover:text-red-600 transition-colors">Pedidos Ya</p>
-                 <p className="text-2xl font-bold text-gray-800">{formatCurrency(metrics.totalPedidosYa)}</p>
-               </div>
-               <span className="text-3xl opacity-80 group-hover:opacity-100 transition-opacity">🛵</span>
-             </div>
-             <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
-               <Eye size={16} className="text-red-400" />
-             </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-500 font-bold uppercase group-hover:text-red-600 transition-colors">Pedidos Ya</p>
+                <p className="text-2xl font-bold text-gray-800">{formatCurrency(metrics.totalPedidosYa)}</p>
+              </div>
+              <span className="text-3xl opacity-80 group-hover:opacity-100 transition-opacity">🛵</span>
+            </div>
+            <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
+              <Eye size={16} className="text-red-400" />
+            </div>
           </button>
 
-          <button 
+          <button
             onClick={() => handleShowDetail('credito')}
             className="bg-white p-6 rounded-lg shadow border-l-4 border-yellow-500 text-left hover:shadow-lg hover:scale-[1.02] transition-all group relative"
           >
-             <div className="flex items-center justify-between">
-               <div>
-                 <p className="text-sm text-gray-500 font-bold uppercase group-hover:text-yellow-600 transition-colors">Ventas Crédito</p>
-                 <p className="text-2xl font-bold text-gray-800">{formatCurrency(metrics.totalCredito)}</p>
-               </div>
-               <span className="text-3xl opacity-80 group-hover:opacity-100 transition-opacity">📝</span>
-             </div>
-             <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
-               <Eye size={16} className="text-yellow-400" />
-             </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="text-sm text-gray-500 font-bold uppercase group-hover:text-yellow-600 transition-colors">Ventas Crédito</p>
+                <p className="text-2xl font-bold text-gray-800">{formatCurrency(metrics.totalCredito)}</p>
+              </div>
+              <span className="text-3xl opacity-80 group-hover:opacity-100 transition-opacity">📝</span>
+            </div>
+            <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
+              <Eye size={16} className="text-yellow-400" />
+            </div>
           </button>
         </div>
 
@@ -665,8 +697,8 @@ export default function ResumenPage() {
                         </td>
                         <td className="px-6 py-4">
                           <div className="flex items-center justify-center gap-2">
-                            <input 
-                              type="text" 
+                            <input
+                              type="text"
                               className="w-32 px-2 py-1 border border-gray-300 rounded text-right bg-white focus:outline-none focus:border-blue-500"
                               value={row.recaudadoReal === '' ? '' : new Intl.NumberFormat('es-PY').format(row.recaudadoReal || 0)}
                               onChange={(e) => {
@@ -742,8 +774,8 @@ export default function ResumenPage() {
                 <tr className="bg-gray-50 border-b sticky top-[48px] z-10 shadow-sm">
                   <td className="px-6 py-2"></td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.cajero}
@@ -751,8 +783,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.receptor}
@@ -760,8 +792,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.descripcion}
@@ -769,8 +801,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="number" 
+                    <input
+                      type="number"
                       placeholder="Min..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.montoMin}
@@ -829,8 +861,8 @@ export default function ResumenPage() {
                 <tr className="bg-gray-50 border-b sticky top-[48px] z-10 shadow-sm">
                   <td className="px-6 py-2"></td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.cajero}
@@ -838,8 +870,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.categoria}
@@ -847,8 +879,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.receptor}
@@ -856,8 +888,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.descripcion}
@@ -865,8 +897,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="number" 
+                    <input
+                      type="number"
                       placeholder="Min..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.montoMin}
@@ -925,8 +957,8 @@ export default function ResumenPage() {
                 <tr className="bg-gray-50 border-b sticky top-[48px] z-10 shadow-sm">
                   <td className="px-6 py-2"></td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.cajero}
@@ -934,8 +966,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.receptor}
@@ -943,8 +975,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="Filtrar..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.descripcion}
@@ -952,8 +984,8 @@ export default function ResumenPage() {
                     />
                   </td>
                   <td className="px-6 py-2">
-                    <input 
-                      type="number" 
+                    <input
+                      type="number"
                       placeholder="Min..."
                       className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none"
                       value={egresosFilters.montoMin}
@@ -1037,7 +1069,7 @@ export default function ResumenPage() {
         {/* --- SUMMARY COMPARISON CARDS (INGRESOS vs EGRESOS) --- */}
         {summaryData && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-12 mb-10">
-            
+
             {/* INGRESOS CARD */}
             <div className="bg-white rounded-3xl shadow-xl overflow-hidden border border-gray-100 flex flex-col transform transition-all hover:-translate-y-1 hover:shadow-2xl">
               <div className="bg-gradient-to-r from-gray-900 to-gray-800 px-8 py-5 flex items-center justify-between shadow-md z-10">
@@ -1078,7 +1110,7 @@ export default function ResumenPage() {
                     <span className="font-black text-green-700 text-lg">{formatCurrency(metrics.totalIngresoTiendaSistema)}</span>
                   </div>
                 </div>
-                
+
                 {/* Totals Section */}
                 <div className="pt-6 border-t-2 border-dashed border-gray-200 space-y-4">
                   <div className="flex justify-between items-center px-2">
@@ -1089,11 +1121,11 @@ export default function ResumenPage() {
                     <span className="uppercase tracking-widest text-sm font-black text-gray-300">Total Ingresos</span>
                     <span className="text-2xl font-black text-green-400 drop-shadow-md">
                       {formatCurrency(
-                        Object.values(summaryData.servicios).reduce((a,b)=>a+b,0) + 
-                        summaryData.ingresosOtros.inversiones + 
-                        summaryData.ingresosOtros.inversionRetiro + 
+                        Object.values(summaryData.servicios).reduce((a, b) => a + b, 0) +
+                        summaryData.ingresosOtros.inversiones +
+                        summaryData.ingresosOtros.inversionRetiro +
                         (summaryData.ingresosOtros.sobrantes || 0) +
-                        metrics.totalIngresoTiendaSistema + 
+                        metrics.totalIngresoTiendaSistema +
                         saldoAnterior
                       )}
                     </span>
@@ -1120,13 +1152,13 @@ export default function ResumenPage() {
                     </div>
                   ))}
                 </div>
-                
+
                 {/* Totals Section */}
                 <div className="pt-6 border-t-2 border-dashed border-gray-200 mt-auto">
                   <div className="flex justify-between items-center px-6 py-5 bg-red-50 rounded-2xl border border-red-100 shadow-inner">
                     <span className="uppercase tracking-widest text-sm font-black text-red-800">Total Egresos</span>
                     <span className="text-2xl font-black text-red-600 drop-shadow-sm">
-                      {formatCurrency(Object.values(summaryData.egresos).reduce((a,b)=>a+b,0))}
+                      {formatCurrency(Object.values(summaryData.egresos).reduce((a, b) => a + b, 0))}
                     </span>
                   </div>
                 </div>
@@ -1140,22 +1172,22 @@ export default function ResumenPage() {
         {summaryData && (
           <div className="mb-20 flex flex-col items-center">
             <div className="bg-gray-900 rounded-2xl shadow-xl overflow-hidden border border-gray-800 relative w-full max-w-3xl">
-              
+
               {/* Decorative elements */}
               <div className="absolute top-0 left-0 w-1.5 h-full bg-gradient-to-b from-red-500 to-red-800"></div>
-              
+
               <div className="px-6 py-5 md:px-8 flex flex-col md:flex-row justify-between items-center gap-5 relative z-10 w-full">
                 <div className="flex flex-wrap gap-5 items-center justify-center md:justify-start flex-grow">
                   {(() => {
-                    const sistemaNeto = (Object.values(summaryData.servicios).reduce((a,b)=>a+b,0) + 
-                                          summaryData.ingresosOtros.inversiones + 
-                                          summaryData.ingresosOtros.inversionRetiro + 
-                                          (summaryData.ingresosOtros.sobrantes || 0) +
-                                          metrics.totalIngresoTiendaSistema + 
-                                          saldoAnterior) - 
-                                         (Object.values(summaryData.egresos).reduce((a,b)=>a+b,0));
+                    const sistemaNeto = (Object.values(summaryData.servicios).reduce((a, b) => a + b, 0) +
+                      summaryData.ingresosOtros.inversiones +
+                      summaryData.ingresosOtros.inversionRetiro +
+                      (summaryData.ingresosOtros.sobrantes || 0) +
+                      metrics.totalIngresoTiendaSistema +
+                      saldoAnterior) -
+                      (Object.values(summaryData.egresos).reduce((a, b) => a + b, 0));
                     const diferenciaCierre = efectivoReal - sistemaNeto;
-                    
+
                     return (
                       <>
                         <div className="flex flex-col space-y-0.5 text-center md:text-left">
@@ -1167,7 +1199,7 @@ export default function ResumenPage() {
                           </div>
                         </div>
 
-                        <div 
+                        <div
                           onClick={() => setIsEfectivoModalOpen(true)}
                           className="flex flex-col space-y-0.5 text-center md:text-left cursor-pointer hover:bg-gray-800/60 transition-all bg-gray-800/40 p-2.5 px-3.5 rounded-xl border border-gray-700/50 shadow-inner group"
                         >
@@ -1193,9 +1225,9 @@ export default function ResumenPage() {
                     );
                   })()}
                 </div>
-                
+
                 <div className="flex flex-col sm:flex-row gap-3 mt-4 md:mt-0">
-                  <button 
+                  <button
                     onClick={handleCerrarDia}
                     className="px-5 py-3 bg-white text-gray-900 text-xs font-black rounded-xl hover:bg-gray-100 transition-all transform active:scale-95 shadow-[0_10px_20px_rgba(255,255,255,0.1)] flex items-center gap-2"
                   >
@@ -1213,7 +1245,7 @@ export default function ResumenPage() {
                 <h4 className="text-gray-400 font-black uppercase text-[10px] tracking-[0.3em]">Efectivo a Entregar (Billetes Gs.)</h4>
                 <div className="h-px flex-1 bg-gray-200"></div>
               </div>
-              
+
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
                 {tableData.map((row, idx) => (
                   <div key={idx} className="bg-white p-5 rounded-[1.5rem] shadow-sm border border-gray-100 flex flex-col items-center group hover:border-blue-200 hover:shadow-md transition-all">
@@ -1223,8 +1255,8 @@ export default function ResumenPage() {
                     <span className="text-[10px] text-gray-400 font-black uppercase tracking-widest mb-1">{row.nombreCajero}</span>
                     <span className="text-xl font-black text-gray-900">{formatCurrency(row.totalAEntregar)}</span>
                     <div className="flex items-center gap-1.5 mt-2">
-                       <div className="w-1.5 h-1.5 rounded-full bg-blue-500"></div>
-                       <span className="text-[9px] text-gray-500 font-bold uppercase tracking-tighter">{row.nombreCaja}</span>
+                      <div className="w-1.5 h-1.5 rounded-full bg-blue-500"></div>
+                      <span className="text-[9px] text-gray-500 font-bold uppercase tracking-tighter">{row.nombreCaja}</span>
                     </div>
                   </div>
                 ))}
@@ -1232,113 +1264,172 @@ export default function ResumenPage() {
             </div>
 
             {/* Ventas a Crédito Detalladas */}
-            {(() => {
-              const hasCredits = rawMovements.some(m => (m.ventasCredito || m.ventas_credito || 0) > 0);
-              if (!hasCredits) return null;
-              
-              return (
-                <div className="w-full max-w-3xl mt-8 animate-fade-in">
-                  <div className="flex items-center gap-4 mb-6">
-                    <div className="h-px flex-1 bg-gray-200"></div>
-                    <h4 className="text-gray-400 font-black uppercase text-[10px] tracking-[0.3em]">Detalle Ventas a Crédito</h4>
-                    <div className="h-px flex-1 bg-gray-200"></div>
-                  </div>
-                  
-                  <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                    <table className="w-full text-xs text-left">
-                      <thead className="bg-gray-50 text-gray-600 uppercase font-bold">
-                        <tr>
-                          <th className="px-4 py-3">Fecha</th>
-                          <th className="px-4 py-3">Cajero / Caja</th>
-                          <th className="px-4 py-3">Cliente</th>
-                          <th className="px-4 py-3">Descripción</th>
-                          <th className="px-4 py-3 text-right">Monto</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-100">
-                        {/* FILTERS ROW */}
-                        <tr className="bg-gray-50 border-b">
-                          <td className="px-4 py-2"></td>
-                          <td className="px-4 py-2">
-                            <input 
-                              type="text" 
-                              placeholder="Filtrar..."
-                              className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none font-normal"
-                              value={creditoFilters.cajero}
-                              onChange={(e) => setCreditoFilters(prev => ({ ...prev, cajero: e.target.value }))}
-                            />
-                          </td>
-                          <td className="px-4 py-2">
-                            <input 
-                              type="text" 
-                              placeholder="Filtrar..."
-                              className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none font-normal"
-                              value={creditoFilters.cliente}
-                              onChange={(e) => setCreditoFilters(prev => ({ ...prev, cliente: e.target.value }))}
-                            />
-                          </td>
-                          <td className="px-4 py-2">
-                            <input 
-                              type="text" 
-                              placeholder="Filtrar..."
-                              className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none font-normal"
-                              value={creditoFilters.descripcion}
-                              onChange={(e) => setCreditoFilters(prev => ({ ...prev, descripcion: e.target.value }))}
-                            />
-                          </td>
-                          <td className="px-4 py-2">
-                            <input 
-                              type="number" 
-                              placeholder="Min..."
-                              className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none font-normal"
-                              value={creditoFilters.montoMin}
-                              onChange={(e) => setCreditoFilters(prev => ({ ...prev, montoMin: e.target.value }))}
-                            />
-                          </td>
-                        </tr>
-
-                        {filteredCreditMovements.length > 0 ? (
-                          <>
-                            {filteredCreditMovements.map((m, i) => (
-                              <tr key={i} className="hover:bg-gray-50 transition-colors">
-                                <td className="px-4 py-3 text-gray-500">
-                                  {new Date(m.fecha).toLocaleDateString()}
-                                </td>
-                                <td className="px-4 py-3">
-                                  <div className="font-bold text-gray-700">{m.cajero || m.usuario || 'N/A'}</div>
-                                  <div className="text-[10px] text-gray-400">{m.caja || 'N/A'}</div>
-                                </td>
-                                <td className="px-4 py-3 font-semibold text-gray-700">
-                                  {m.creditoDetalles?.cliente || m.credito_detalles?.cliente || 'N/A'}
-                                </td>
-                                <td className="px-4 py-3 text-gray-500">
-                                  {m.creditoDetalles?.descripcion || m.credito_detalles?.descripcion || 'N/A'}
-                                </td>
-                                <td className="px-4 py-3 text-right text-gray-900 font-bold">
-                                  {formatCurrency(m.ventasCredito || m.ventas_credito || 0)}
-                                </td>
-                              </tr>
-                            ))}
-                            <tr className="bg-yellow-50/50 font-black border-t-2 border-yellow-100">
-                              <td colSpan="4" className="px-4 py-3 uppercase text-yellow-800 text-right tracking-wider text-xs">Total Créditos:</td>
-                              <td className="px-4 py-3 text-right text-yellow-750 text-sm">
-                                {formatCurrency(filteredCreditMovements.reduce((acc, m) => acc + (m.ventasCredito || m.ventas_credito || 0), 0))}
-                              </td>
-                            </tr>
-                          </>
-                        ) : (
-                          <tr>
-                            <td colSpan="5" className="text-center py-8 text-gray-500 font-medium italic">
-                              No hay ventas a crédito que coincidan con los filtros.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
+            <div className="w-full max-w-3xl mt-8 animate-fade-in">
+              <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+                <div className="bg-gradient-to-r from-yellow-500 to-amber-500 px-6 py-4 flex items-center justify-between flex-wrap gap-4">
+                  <h4 className="text-gray-900 font-black uppercase text-sm tracking-wider">Detalle Ventas a Crédito</h4>
+                  <div className="flex gap-3 items-center bg-white/30 p-2 rounded-lg border border-yellow-700/20">
+                    <div className="flex flex-col">
+                      <label className="text-[10px] uppercase text-gray-900 font-bold mb-1">Desde</label>
+                      <input
+                        type="date"
+                        value={creditoDesde}
+                        onChange={(e) => setCreditoDesde(e.target.value)}
+                        className="px-2 py-1 text-xs bg-white text-gray-800 rounded outline-none w-32"
+                      />
+                    </div>
+                    <div className="flex flex-col">
+                      <label className="text-[10px] uppercase text-gray-900 font-bold mb-1">Hasta</label>
+                      <input
+                        type="date"
+                        value={creditoHasta}
+                        onChange={(e) => setCreditoHasta(e.target.value)}
+                        className="px-2 py-1 text-xs bg-white text-gray-800 rounded outline-none w-32"
+                      />
+                    </div>
                   </div>
                 </div>
-              );
-            })()}
+
+                <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-gray-50 text-gray-600 uppercase font-bold sticky top-0 z-10 shadow-sm">
+                      <tr>
+                        <th className="px-4 py-3">Fecha</th>
+                        <th className="px-4 py-3">Cajero / Caja</th>
+                        <th className="px-4 py-3">Cliente</th>
+                        <th className="px-4 py-3">Descripción</th>
+                        <th className="px-4 py-3 text-right">Monto</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {/* FILTERS ROW */}
+                      <tr className="bg-gray-50 border-b">
+                        <td className="px-4 py-2"></td>
+                        <td className="px-4 py-2">
+                          <input
+                            type="text"
+                            placeholder="Filtrar..."
+                            className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none font-normal"
+                            value={creditoFilters.cajero}
+                            onChange={(e) => setCreditoFilters(prev => ({ ...prev, cajero: e.target.value }))}
+                          />
+                        </td>
+                        <td className="px-4 py-2">
+                          <input
+                            type="text"
+                            placeholder="Filtrar..."
+                            className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none font-normal"
+                            value={creditoFilters.cliente}
+                            onChange={(e) => setCreditoFilters(prev => ({ ...prev, cliente: e.target.value }))}
+                          />
+                        </td>
+                        <td className="px-4 py-2">
+                          <input
+                            type="text"
+                            placeholder="Filtrar..."
+                            className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none font-normal"
+                            value={creditoFilters.descripcion}
+                            onChange={(e) => setCreditoFilters(prev => ({ ...prev, descripcion: e.target.value }))}
+                          />
+                        </td>
+                        <td className="px-4 py-2">
+                          <input
+                            type="number"
+                            placeholder="Min..."
+                            className="w-full px-2 py-1 text-xs border border-gray-300 rounded focus:border-blue-500 outline-none font-normal"
+                            value={creditoFilters.montoMin}
+                            onChange={(e) => setCreditoFilters(prev => ({ ...prev, montoMin: e.target.value }))}
+                          />
+                        </td>
+                      </tr>
+
+                      {creditoLoading ? (
+                        <tr>
+                          <td colSpan="5" className="text-center py-8 text-gray-500 font-medium">
+                            Cargando ventas a crédito...
+                          </td>
+                        </tr>
+                      ) : filteredCreditMovements.length > 0 ? (
+                        <>
+                          {filteredCreditMovements.map((m, i) => (
+                            <tr key={i} className="hover:bg-gray-50 transition-colors">
+                              <td className="px-4 py-3 text-gray-500">
+                                {new Date(m.fecha).toLocaleDateString()}
+                              </td>
+                              <td className="px-4 py-3">
+                                <div className="font-bold text-gray-700">{m.cajero || m.usuario || 'N/A'}</div>
+                                <div className="text-[10px] text-gray-400">{m.caja || 'N/A'}</div>
+                              </td>
+                              <td className="px-4 py-3 font-semibold text-gray-700">
+                                {m.creditoDetalles?.cliente || m.credito_detalles?.cliente || 'N/A'}
+                              </td>
+                              <td className="px-4 py-3 text-gray-500">
+                                {m.creditoDetalles?.descripcion || m.credito_detalles?.descripcion || 'N/A'}
+                              </td>
+                              <td className="px-4 py-3 text-right text-gray-900 font-bold">
+                                {formatCurrency(m.ventasCredito || m.ventas_credito || 0)}
+                              </td>
+                            </tr>
+                          ))}
+                          <tr className="bg-yellow-50/50 font-black border-t-2 border-yellow-100">
+                            <td colSpan="4" className="px-4 py-3 uppercase text-yellow-800 text-right tracking-wider text-xs">Total Créditos:</td>
+                            <td className="px-4 py-3 text-right text-yellow-750 text-sm">
+                              {formatCurrency(filteredCreditMovements.reduce((acc, m) => acc + (m.ventasCredito || m.ventas_credito || 0), 0))}
+                            </td>
+                          </tr>
+                        </>
+                      ) : (
+                        <tr>
+                          <td colSpan="5" className="text-center py-8 text-gray-500 font-medium italic">
+                            No hay ventas a crédito que coincidan con los filtros en este rango.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {!creditoLoading && filteredCreditMovements.length > 0 && (() => {
+                  const totalesPorCliente = filteredCreditMovements.reduce((acc, m) => {
+                    const rawCliente = (m.creditoDetalles?.cliente || m.credito_detalles?.cliente || 'N/A').trim() || 'N/A';
+                    const key = rawCliente.toLowerCase();
+                    const monto = m.ventasCredito || m.ventas_credito || 0;
+                    if (!acc[key]) {
+                      acc[key] = { label: rawCliente, total: 0 };
+                    }
+                    acc[key].total += monto;
+                    return acc;
+                  }, {});
+                  const sortedClientes = Object.values(totalesPorCliente).sort((a, b) => b.total - a.total);
+                  const formatShortDate = (d) => d ? d.split('-').reverse().join('/') : '';
+                  return (
+                    <div className="p-4 bg-yellow-50/40 border-t border-yellow-100">
+                      <p className="text-[10px] font-black uppercase tracking-wider text-yellow-800 mb-3">
+                        Resumen por Cliente ({formatShortDate(creditoDesde)} al {formatShortDate(creditoHasta)})
+                      </p>
+                      <div className="bg-white rounded-xl border border-yellow-200 overflow-hidden">
+                        <table className="w-full text-xs text-left">
+                          <thead className="bg-yellow-50 text-yellow-900 uppercase font-bold text-[10px]">
+                            <tr>
+                              <th className="px-4 py-2">Cliente</th>
+                              <th className="px-4 py-2 text-right">Total Crédito</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-yellow-100">
+                            {sortedClientes.map(({ label, total }) => (
+                              <tr key={label} className="hover:bg-yellow-50/40">
+                                <td className="px-4 py-2 font-semibold text-gray-700">{label}</td>
+                                <td className="px-4 py-2 text-right font-black text-amber-700">{formatCurrency(total)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
           </div>
         )}
 
@@ -1352,104 +1443,104 @@ export default function ResumenPage() {
                   A Depositar - Servicios
                 </h3>
                 <div className="flex gap-3 items-center bg-blue-800/50 p-2 rounded-lg border border-blue-500">
-                   <div className="flex flex-col">
-                       <label className="text-[10px] uppercase text-blue-200 font-bold mb-1">Desde</label>
-                       <input 
-                         type="date" 
-                         value={depositosDesde}
-                         onChange={(e) => setDepositosDesde(e.target.value)}
-                         className="px-2 py-1 text-sm bg-white text-gray-800 rounded outline-none w-32"
-                       />
-                   </div>
-                   <div className="flex flex-col">
-                       <label className="text-[10px] uppercase text-blue-200 font-bold mb-1">Hasta</label>
-                       <input 
-                         type="date" 
-                         value={depositosHasta}
-                         onChange={(e) => setDepositosHasta(e.target.value)}
-                         className="px-2 py-1 text-sm bg-white text-gray-800 rounded outline-none w-32"
-                       />
-                   </div>
+                  <div className="flex flex-col">
+                    <label className="text-[10px] uppercase text-blue-200 font-bold mb-1">Desde</label>
+                    <input
+                      type="date"
+                      value={depositosDesde}
+                      onChange={(e) => setDepositosDesde(e.target.value)}
+                      className="px-2 py-1 text-sm bg-white text-gray-800 rounded outline-none w-32"
+                    />
+                  </div>
+                  <div className="flex flex-col">
+                    <label className="text-[10px] uppercase text-blue-200 font-bold mb-1">Hasta</label>
+                    <input
+                      type="date"
+                      value={depositosHasta}
+                      onChange={(e) => setDepositosHasta(e.target.value)}
+                      className="px-2 py-1 text-sm bg-white text-gray-800 rounded outline-none w-32"
+                    />
+                  </div>
                 </div>
               </div>
-              
+
               <div className="p-6">
-                 <div className="border text-sm rounded-lg overflow-hidden">
-                   <table className="w-full text-left">
-                     <thead className="bg-blue-50 text-blue-900 uppercase font-bold text-[10px]">
-                       <tr>
-                         <th className="px-4 py-3">Servicio</th>
-                         <th className="px-4 py-3 text-right">Monto Sistema</th>
-                         <th className="px-4 py-3 text-center">A Depositar</th>
-                         <th className="px-4 py-3 text-right">Diferencia</th>
-                       </tr>
-                     </thead>
-                     <tbody className="divide-y divide-gray-200">
-                       {SERVICIOS_CATALOGO.map((srv, i) => {
+                <div className="border text-sm rounded-lg overflow-hidden">
+                  <table className="w-full text-left">
+                    <thead className="bg-blue-50 text-blue-900 uppercase font-bold text-[10px]">
+                      <tr>
+                        <th className="px-4 py-3">Servicio</th>
+                        <th className="px-4 py-3 text-right">Monto Sistema</th>
+                        <th className="px-4 py-3 text-center">A Depositar</th>
+                        <th className="px-4 py-3 text-right">Diferencia</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {SERVICIOS_CATALOGO.map((srv, i) => {
+                        const label = srv.label;
+                        const monto_sistema = customMontoSistema ? (customMontoSistema[label] || 0) : (summaryData?.servicios?.[label] || 0);
+                        const solicitado = requestedDeposits[srv.key] || 0;
+                        const diferencia = monto_sistema - solicitado;
+
+                        return (
+                          <tr key={i} className="hover:bg-gray-50">
+                            <td className="px-4 py-3 font-semibold text-gray-800 uppercase text-xs tracking-wider">
+                              {label}
+                            </td>
+                            <td className="px-4 py-3 text-right text-gray-600 font-bold">
+                              {formatCurrency(monto_sistema)}
+                            </td>
+                            <td className="px-4 py-3">
+                              <input
+                                type="text"
+                                value={solicitado === 0 ? '' : formatCurrency(solicitado).replace('Gs. ', '')}
+                                onChange={(e) => handleDepositChange(srv.key, e.target.value)}
+                                placeholder="0"
+                                className="w-full text-right bg-white border border-gray-300 rounded px-2 py-1 focus:ring-2 focus:ring-blue-500 font-bold text-gray-800"
+                              />
+                            </td>
+                            <td className={`px-4 py-3 text-right font-bold ${diferencia < 0 ? 'text-red-500' : 'text-green-600'}`}>
+                              {formatCurrency(diferencia)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="bg-gray-50 font-black text-gray-800">
+                      {(() => {
+                        let sumSistema = 0;
+                        let sumSolicitado = 0;
+                        let sumDiferencia = 0;
+                        SERVICIOS_CATALOGO.forEach(srv => {
                           const label = srv.label;
                           const monto_sistema = customMontoSistema ? (customMontoSistema[label] || 0) : (summaryData?.servicios?.[label] || 0);
                           const solicitado = requestedDeposits[srv.key] || 0;
-                          const diferencia = monto_sistema - solicitado;
+                          sumSistema += monto_sistema;
+                          sumSolicitado += solicitado;
+                          sumDiferencia += (monto_sistema - solicitado);
+                        });
+                        return (
+                          <tr>
+                            <td className="px-4 py-3">TOTALES</td>
+                            <td className="px-4 py-3 text-right">{formatCurrency(sumSistema)}</td>
+                            <td className="px-4 py-3 text-right text-blue-700">{formatCurrency(sumSolicitado)}</td>
+                            <td className={`px-4 py-3 text-right ${sumDiferencia < 0 ? 'text-red-500' : 'text-green-600'}`}>{formatCurrency(sumDiferencia)}</td>
+                          </tr>
+                        )
+                      })()}
+                    </tfoot>
+                  </table>
+                </div>
 
-                          return (
-                            <tr key={i} className="hover:bg-gray-50">
-                              <td className="px-4 py-3 font-semibold text-gray-800 uppercase text-xs tracking-wider">
-                                {label}
-                              </td>
-                              <td className="px-4 py-3 text-right text-gray-600 font-bold">
-                                {formatCurrency(monto_sistema)}
-                              </td>
-                              <td className="px-4 py-3">
-                                <input 
-                                  type="text" 
-                                  value={solicitado === 0 ? '' : formatCurrency(solicitado).replace('Gs. ', '')}
-                                  onChange={(e) => handleDepositChange(srv.key, e.target.value)}
-                                  placeholder="0"
-                                  className="w-full text-right bg-white border border-gray-300 rounded px-2 py-1 focus:ring-2 focus:ring-blue-500 font-bold text-gray-800"
-                                />
-                              </td>
-                              <td className={`px-4 py-3 text-right font-bold ${diferencia < 0 ? 'text-red-500' : 'text-green-600'}`}>
-                                {formatCurrency(diferencia)}
-                              </td>
-                            </tr>
-                          );
-                       })}
-                     </tbody>
-                     <tfoot className="bg-gray-50 font-black text-gray-800">
-                        {(() => {
-                           let sumSistema = 0;
-                           let sumSolicitado = 0;
-                           let sumDiferencia = 0;
-                           SERVICIOS_CATALOGO.forEach(srv => {
-                              const label = srv.label;
-                              const monto_sistema = customMontoSistema ? (customMontoSistema[label] || 0) : (summaryData?.servicios?.[label] || 0);
-                              const solicitado = requestedDeposits[srv.key] || 0;
-                              sumSistema += monto_sistema;
-                              sumSolicitado += solicitado;
-                              sumDiferencia += (monto_sistema - solicitado);
-                           });
-                           return (
-                              <tr>
-                                 <td className="px-4 py-3">TOTALES</td>
-                                 <td className="px-4 py-3 text-right">{formatCurrency(sumSistema)}</td>
-                                 <td className="px-4 py-3 text-right text-blue-700">{formatCurrency(sumSolicitado)}</td>
-                                 <td className={`px-4 py-3 text-right ${sumDiferencia < 0 ? 'text-red-500' : 'text-green-600'}`}>{formatCurrency(sumDiferencia)}</td>
-                              </tr>
-                           )
-                        })()}
-                     </tfoot>
-                   </table>
-                 </div>
-                 
-                 <div className="mt-4 flex justify-end">
-                    <button 
-                       onClick={handleSaveDepositos}
-                       disabled={isSavingDeposits}
-                       className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow disabled:opacity-50"
-                    >
-                       {isSavingDeposits ? 'Guardando...' : 'Guardar Montos de Depósito'}
-                    </button>
-                 </div>
+                <div className="mt-4 flex justify-end">
+                  <button
+                    onClick={handleSaveDepositos}
+                    disabled={isSavingDeposits}
+                    className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg shadow disabled:opacity-50"
+                  >
+                    {isSavingDeposits ? 'Guardando...' : 'Guardar Montos de Depósito'}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1459,8 +1550,8 @@ export default function ResumenPage() {
       </main>
 
       {/* --- DRILL-DOWN MODAL --- */}
-      <Modal 
-        isOpen={detailModal.isOpen} 
+      <Modal
+        isOpen={detailModal.isOpen}
         onClose={() => setDetailModal(prev => ({ ...prev, isOpen: false }))}
         title={detailModal.title}
       >
@@ -1590,7 +1681,7 @@ export default function ResumenPage() {
                   return (
                     <div key={mon} className="p-3 bg-gray-50 rounded-lg border space-y-2">
                       <span className="text-xs font-black text-gray-700 uppercase block">{label}</span>
-                      
+
                       <div className="flex items-center gap-3">
                         <div className="flex-grow">
                           <label className="text-[10px] text-gray-400 font-bold uppercase block mb-1">Cant.</label>
@@ -1617,7 +1708,7 @@ export default function ResumenPage() {
                             }}
                           />
                         </div>
-                        
+
                         <div className="w-24">
                           <label className="text-[10px] text-gray-400 font-bold uppercase block mb-1">Cotiz.</label>
                           <input
