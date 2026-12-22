@@ -39,6 +39,12 @@ export default function OperacionesPage() {
     }
   }, [user, profile, authLoading, router])
 
+  useEffect(() => {
+    if (user) {
+      setSelectedCaja('Tesoreria')
+    }
+  }, [user, setSelectedCaja])
+
   // Fetch next receipt number for bancario flow
   useEffect(() => {
     const fetchReceiptNumber = async () => {
@@ -68,9 +74,9 @@ export default function OperacionesPage() {
       ...operacion,
       id: operacion.id || editingOperacion?.id,
       fecha: datetimeString,
-      caja: isEditing 
-        ? (originalCaja || selectedCaja) 
-        : ((profile?.rol === 'tesoreria' && !editingOperacion?.id) ? 'Tesoreria' : (operacion.caja || selectedCaja)),
+      caja: isEditing
+        ? (originalCaja || 'Tesoreria')
+        : 'Tesoreria',
       cajero: isEditing 
         ? (originalCajero || profile?.username || user?.email || 'unknown') 
         : (operacion.cajero || profile?.username || user?.email || 'unknown'),
@@ -185,18 +191,14 @@ export default function OperacionesPage() {
               Operaciones y Gastos -
               {!isCajero ? (
                 <select
-                  value={selectedCaja}
-                  onChange={(e) => setSelectedCaja(e.target.value)}
+                  value="Tesoreria"
+                  onChange={() => setSelectedCaja('Tesoreria')}
                   className="bg-transparent border-b-2 border-gray-300 focus:outline-none focus:border-red-500 text-gray-800 cursor-pointer"
                 >
-                  <option value="Caja 1">Caja 1</option>
-                  <option value="Caja 2">Caja 2</option>
-                  <option value="Caja 3">Caja 3</option>
                   <option value="Tesoreria">Tesoreria</option>
-                  <option value="Todas las cajas">Todas las cajas</option>
                 </select>
               ) : (
-                <span>{selectedCaja}</span>
+                <span>Tesoreria</span>
               )}
             </h1>
             <p className="text-gray-500">
